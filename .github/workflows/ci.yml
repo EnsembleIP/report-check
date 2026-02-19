@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-structure:
+    name: validate structure
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check action.yml exists
+        run: |
+          if [ ! -f "action.yml" ]; then
+            echo "❌ Error: action.yml file not found in repository root"
+            exit 1
+          fi
+          echo "✅ action.yml file exists"
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install yamllint
+        run: pip install yamllint
+
+      - name: Run yamllint
+        run: |
+          echo "Linting all YAML files..."
+          yamllint -f colored .
+
+  required-checks-pass:
+    name: required checks
+    needs: [validate-structure, lint]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Required Checks Passed
+        run: echo "Required checks passed"

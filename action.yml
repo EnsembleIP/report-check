@@ -1,0 +1,118 @@
+name: "Report Check Status"
+description: "Create or update a GitHub check run for individual CI checks"
+author: "EnsembleIP"
+
+inputs:
+  name:
+    description: "Name of the check (e.g., 'format', 'lint')"
+    required: true
+  status:
+    description: "Status of the check: 'in_progress' or 'completed'"
+    required: true
+  outcome:
+    description: "Outcome of the check: 'success', 'failure', 'cancelled', 'skipped', or empty for skipped"
+    required: false
+    default: ""
+  title:
+    description: "Optional custom title for the check (shown in checks list)"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Report check status
+      uses: actions/github-script@v7
+      env:
+        CHECK_TITLE: ${{ inputs.title }}
+      with:
+        script: |
+          const name = '${{ inputs.name }}';
+          const status = '${{ inputs.status }}';
+          const outcome = '${{ inputs.outcome }}';
+          const customTitle = process.env.CHECK_TITLE || '';
+
+          const owner = context.repo.owner;
+          const repo = context.repo.repo;
+          const sha = context.sha;
+
+          function conclusionFromOutcome(outcome) {
+            if (outcome === "success") return "success";
+            if (outcome === "failure") return "failure";
+            if (outcome === "cancelled") return "cancelled";
+            if (outcome === "skipped") return "skipped";
+            // Empty or undefined outcome means step didn't run
+            return "neutral";
+          }
+
+          async function upsertCheck({ name, title, summary, conclusion }) {
+            const { data } = await github.rest.checks.listForRef({ owner, repo, ref: sha, per_page: 100 });
+            const existing = data.check_runs.find(
+              (cr) => cr.name === name && cr.app && cr.app.slug === "github-actions"
+            );
+
+            // Ensure title and summary are strings
+            const output = {
+              title: String(title || ''),
+              summary: String(summary || '')
+            };
+
+            const payload = {
+              owner,
+              repo,
+              name,
+              head_sha: sha,
+              status: "completed",
+              conclusion,
+              output,
+            };
+            if (existing) {
+              await github.rest.checks.update({ ...payload, check_run_id: existing.id });
+            } else {
+              await github.rest.checks.create(payload);
+            }
+          }
+
+          if (status === 'in_progress') {
+            // Create or update check as in_progress
+            const { data } = await github.rest.checks.listForRef({ owner, repo, ref: sha });
+            const existing = data.check_runs.find(
+              (cr) => cr.name === name && cr.app && cr.app.slug === "github-actions"
+            );
+
+            const payload = {
+              owner,
+              repo,
+              name,
+              head_sha: sha,
+              status: 'in_progress',
+            };
+
+            if (existing) {
+              await github.rest.checks.update({ ...payload, check_run_id: existing.id });
+              console.log(`✓ Updated check "${name}" to in_progress`);
+            } else {
+              await github.rest.checks.create(payload);
+              console.log(`✓ Created check "${name}" as in_progress`);
+            }
+          } else if (status === 'completed') {
+            // Complete the check with the outcome
+            const conclusion = conclusionFromOutcome(outcome);
+
+            // Use custom title if provided, otherwise use default
+            const title = customTitle && customTitle.trim() ? customTitle.trim() : '';
+            console.log(`Using custom title: "${title}"`);
+            await upsertCheck({
+              name,
+              title,
+              summary: `Check ${conclusion}`,
+              conclusion
+            });
+            console.log(`✓ Completed check "${name}" with conclusion: ${conclusion}, title: "${title}"`);
+          } else {
+            throw new Error(`Invalid status: ${status}. Must be 'in_progress' or 'completed'`);
+          }
+
+branding:
+  icon: "check-circle"
+  color: "green"
